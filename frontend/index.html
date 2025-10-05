@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TokenEstate Marketplace</title>
+    <script src="https://cdn.jsdelivr.net/npm/web3@1.7.0/dist/web3.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="config.js"></script>
+</head>
+<body class="bg-gray-100 font-sans">
+    <div class="max-w-4xl mx-auto p-6">
+        <h1 class="text-3xl font-bold text-center mb-6">TokenEstate: Real Estate Investment Fund</h1>
+        <div id="addPropertySection" class="bg-white p-6 rounded-lg shadow-md mb-6 hidden">
+            <h2 class="text-xl font-semibold">Add New Property (Owner Only)</h2>
+            <div class="space-y-4 mt-4">
+                <div>
+                    <label class="block text-sm font-medium">Property Address</label>
+                    <input id="propertyAddress" type="text" placeholder="e.g., 123 Main St" class="border p-2 rounded w-full">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium">Property Value (ETH)</label>
+                    <input id="propertyValue" type="number" step="0.01" min="0" placeholder="e.g., 100" class="border p-2 rounded w-full">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium">Token Price (ETH)</label>
+                    <input id="tokenPrice" type="number" step="0.0001" min="0" placeholder="e.g., 0.01" class="border p-2 rounded w-full">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium">Total Token Supply</label>
+                    <input id="totalSupply" type="number" min="1" placeholder="e.g., 1000" class="border p-2 rounded w-full">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium">Metadata URI</label>
+                    <input id="propertyUri" type="text" placeholder="e.g., https://example.com/property.json" class="border p-2 rounded w-full">
+                </div>
+                <button onclick="addProperty()" class="bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600">Add Property</button>
+            </div>
+        </div>
+        <div class="bg-white p-6 rounded-lg shadow-md mb-6">
+            <h2 class="text-xl font-semibold">Properties Available</h2>
+            <div id="propertiesList" class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                <!-- Dynamically populated with properties -->
+            </div>
+        </div>
+        <div class="bg-white p-6 rounded-lg shadow-md mb-6">
+            <h2 class="text-xl font-semibold">User Dashboard</h2>
+            <p><strong>Wallet:</strong> <span id="userAddress">Not connected</span></p>
+            <p><strong>Token Balances:</strong> <span id="balance">Loading...</span></p>
+            <button id="connectButton" onclick="connectWallet()" class="bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600 mt-4">Connect MetaMask</button>
+            <button onclick="checkBalance()" class="bg-gray-500 text-white px-4 py-2 rounded hover:bg-gray-600 mt-4">Refresh Balances</button>
+        </div>
+        <div class="bg-white p-6 rounded-lg shadow-md">
+            <h2 class="text-xl font-semibold">Buy Tokens</h2>
+            <div id="buyTokensForm" class="space-y-4">
+                <!-- Dynamically populated with input fields for each property -->
+            </div>
+            <p class="mt-4"><strong>Total Cost:</strong> <span id="totalCost">0</span> ETH</p>
+            <button onclick="buyMultipleTokens()" class="bg-green-500 text-white px-4 py-2 rounded hover:bg-green-600 mt-4">Buy Selected Tokens</button>
+        </div>
+        <div class="bg-white p-6 rounded-lg shadow-md mt-6">
+            <h2 class="text-xl font-semibold">Dividends</h2>
+            <p><strong>Last Dividend Payout:</strong> <span id="dividendStatus">No payouts yet</span></p>
+        </div>
+    </div>
+
+    <script>
+        let web3, contract, userAccount, contractOwner;
+        const contractAddress = window.APP_CONFIG.CONTRACT_ADDRESS;
+        const contractABI = window.APP_CONFIG.CONTRACT_ABI;
+
+        async function init() {
+            if (window.ethereum) {
+                web3 = new Web3(window.ethereum);
+                contract = new web3.eth.Contract(contractABI, contractAddress);
+                contractOwner = await contract.methods.owner().call();
+                await loadProperties();
+            } else {
+                alert("Please install MetaMask!");
+            }
+        }
+
+        async function loadProperties() {
+            const nextId = await contract.methods.nextPropertyId().call();
+            const propertiesList = document.getElementById("propertiesList");
+            const buyTokensForm = document.getElementById("buyTokensForm");
+            propertiesList.innerHTML = "";
+            buyTokensForm.innerHTML = "";
+            
+            for (let id = 0; id < nextId; id++) {
+                try {
+                    const prop = await contract.methods.properties(id).call();
+                    if (!prop.isActive) continue; // Skip inactive properties
+                    const uri = await contract.methods.uri(id).call();
+                    const owner = await contract.methods.owner().call();
+                    const availableTokens = await contract.methods.balanceOf(owner, id).call();
+
+                    propertiesList.innerHTML += `
+                        <div class="bg-gray-50 p-4 rounded-lg shadow">
+                            <p><strong>Address:</strong> ${prop.propertyAddress}</p>
+                            <p><strong>Value:</strong> ${web3.utils.fromWei(prop.propertyValue, "ether")} ETH</p>
+                            <p><strong>Token Price:</strong> ${web3.utils.fromWei(prop.tokenPrice, "ether")} ETH</p>
+                            <p><strong>Available Tokens:</strong> ${availableTokens}</p>
+                        </div>
+                    `;
+
+                    buyTokensForm.innerHTML += `
+                        <div>
+                            <label class="block text-sm font-medium">${prop.propertyAddress} (Token ID: ${id})</label>
+                            <input id="tokenAmount_${id}" type="number" min="0" placeholder="Number of tokens" class="border p-2 rounded w-full mb-2" onchange="calculateTotalCost()">
+                        </div>
+                    `;
+                } catch (error) {
+                    console.error(`Error loading property ${id}:`, error);
+                }
+            }
+        }
+
+        async function connectWallet() {
+            try {
+                await window.ethereum.request({ method: "eth_requestAccounts" });
+                userAccount = (await web3.eth.getAccounts())[0];
+                document.getElementById("userAddress").innerText = userAccount.slice(0, 6) + "..." + userAccount.slice(-4);
+                document.getElementById("connectButton").innerText = "Connected";
+                document.getElementById("connectButton").disabled = true;
+                if (userAccount.toLowerCase() === contractOwner.toLowerCase()) {
+                    document.getElementById("addPropertySection").classList.remove("hidden");
+                }
+                await updateBalance();
+            } catch (error) {
+                alert("Failed to connect MetaMask: " + error.message);
+            }
+        }
+
+        async function updateBalance() {
+            if (!userAccount) return;
+            const nextId = await contract.methods.nextPropertyId().call();
+            let balanceText = "";
+            try {
+                for (let id = 0; id < nextId; id++) {
+                    const balance = await contract.methods.balanceOf(userAccount, id).call();
+                    if (balance > 0) {
+                        const prop = await contract.methods.properties(id).call();
+                        balanceText += `${prop.propertyAddress} (ID ${id}): ${balance} tokens<br>`;
+                    }
+                }
+                document.getElementById("balance").innerHTML = balanceText || "No tokens owned";
+                document.getElementById("balance").style.display = "block";
+            } catch (error) {
+                console.error("Error updating balance:", error);
+                document.getElementById("balance").innerHTML = "Error fetching balances";
+            }
+        }
+
+        async function calculateTotalCost() {
+            const nextId = await contract.methods.nextPropertyId().call();
+            let totalCost = 0;
+            for (let id = 0; id < nextId; id++) {
+                const amount = document.getElementById(`tokenAmount_${id}`).value;
+                if (amount && amount > 0) {
+                    const prop = await contract.methods.properties(id).call();
+                    totalCost += Number(amount) * Number(web3.utils.fromWei(prop.tokenPrice, "ether"));
+                }
+            }
+            document.getElementById("totalCost").innerText = totalCost.toFixed(6);
+        }
+
+        async function buyMultipleTokens() {
+            if (!userAccount) {
+                alert("Please connect MetaMask first!");
+                return;
+            }
+            const nextId = await contract.methods.nextPropertyId().call();
+            let ids = [];
+            let amounts = [];
+            let totalCost = 0;
+
+            for (let id = 0; id < nextId; id++) {
+                const amount = document.getElementById(`tokenAmount_${id}`).value;
+                if (amount && amount > 0) {
+                    const prop = await contract.methods.properties(id).call();
+                    ids.push(id);
+                    amounts.push(amount);
+                    totalCost += Number(amount) * Number(web3.utils.fromWei(prop.tokenPrice, "ether"));
+                }
+            }
+
+            if (ids.length === 0) {
+                alert("Please enter a valid number of tokens for at least one property!");
+                return;
+            }
+
+            try {
+                await contract.methods.buyTokensBatch(ids, amounts).send({
+                    from: userAccount,
+                    value: web3.utils.toWei(totalCost.toString(), "ether")
+                });
+                await updateBalance();
+                await loadProperties();
+                alert("Tokens purchased successfully!");
+            } catch (error) {
+                alert("Transaction failed: " + error.message);
+            }
+        }
+
+        async function addProperty() {
+            if (!userAccount) {
+                alert("Please connect MetaMask first!");
+                return;
+            }
+            if (userAccount.toLowerCase() !== contractOwner.toLowerCase()) {
+                alert("Only the contract owner can add properties!");
+                return;
+            }
+
+            const propertyAddress = document.getElementById("propertyAddress").value;
+            const propertyValue = document.getElementById("propertyValue").value;
+            const tokenPrice = document.getElementById("tokenPrice").value;
+            const totalSupply = document.getElementById("totalSupply").value;
+            const propertyUri = document.getElementById("propertyUri").value;
+
+            if (!propertyAddress || !propertyValue || !tokenPrice || !totalSupply || !propertyUri) {
+                alert("Please fill in all fields!");
+                return;
+            }
+            if (propertyValue <= 0 || tokenPrice <= 0 || totalSupply <= 0) {
+                alert("Numeric values must be positive!");
+                return;
+            }
+
+            try {
+                await contract.methods.createProperty(
+                    propertyAddress,
+                    web3.utils.toWei(propertyValue, "ether"),
+                    web3.utils.toWei(tokenPrice, "ether"),
+                    totalSupply,
+                    propertyUri
+                ).send({ from: userAccount });
+                await loadProperties();
+                alert("Property added successfully!");
+                // Clear form
+                document.getElementById("propertyAddress").value = "";
+                document.getElementById("propertyValue").value = "";
+                document.getElementById("tokenPrice").value = "";
+                document.getElementById("totalSupply").value = "";
+                document.getElementById("propertyUri").value = "";
+            } catch (error) {
+                alert("Failed to add property: " + error.message);
+            }
+        }
+
+        async function checkBalance() {
+            await updateBalance();
+            document.getElementById("dividendStatus").innerText = "Balance updated. Dividends are reflected as ETH in your wallet.";
+        }
+
+        // Initialize on page load
+        window.onload = init;
+    </script>
+</body>
+</html>
