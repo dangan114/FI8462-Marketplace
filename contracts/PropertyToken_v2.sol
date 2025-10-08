@@ -7,24 +7,29 @@ import "@openzeppelin/contracts/utils/Strings.sol";
 
 contract PortfolioPropertyToken is ERC1155Supply, Ownable {
     struct Property {
-        address propertyOwner;     // Owner who tokenizes the property
-        string propertyAddress;    // e.g., "123 Main St"
-        uint256 propertyValue;     // Full property value in wei
-        uint256 tokenizedValue;    // Tokenized portion in wei (e.g., 40% of propertyValue)
-        uint256 tokenizedPercentage; // Basis points (e.g., 4000 = 40%)
-        uint256 tokenPrice;        // Price per token in wei
-        uint256 totalSupply;       // Total tokens for tokenized portion
-        string uri;                // Metadata URI
-        bool isActive;             // For soft deletion
-        uint256 version;           // For updates
+        address propertyOwner;     
+        string propertyAddress;    
+        uint256 propertyValue;     
+        uint256 tokenizedValue;    
+        // Basis points (e.g., 4000 = 40%)
+        uint256 tokenizedPercentage; 
+        uint256 tokenPrice;        
+        uint256 totalSupply;       
+        string uri;                
+        bool isActive;            
+        uint256 version;          
     }
 
+    // Track properties
     mapping(uint256 => Property) public properties;
-    mapping(address => uint256) public listingFeeDeposits; // Tracks fees deposited by property owners
+    // Tracks fees deposited by property owners
+    mapping(address => uint256) public listingFeeDeposits; 
     uint256 public nextPropertyId;
-    uint256 public platformFeeBasisPoints = 100; // 1% (adjustable)
-    uint256 public listingFee = 0.1 ether; // Fixed fee for onboarding
-    uint256 public constant MAX_HOLDERS = 100; // Limit to prevent gas issues
+    // Fixed 1%  platform fee for all transactions (adjustable)
+    uint256 public platformFeeBasisPoints = 100; 
+    // Fixed fee for onboarding
+    uint256 public listingFee = 0.1 ether; 
+    uint256 public constant MAX_HOLDERS = 100;
     
     event PropertyCreated(uint256 indexed id, address propertyOwner, string propertyAddress, uint256 tokenizedValue, uint256 totalSupply, uint256 tokenPrice, string uri);
     event TokensBought(uint256 indexed id, address buyer, uint256 amount, uint256 fee);
@@ -44,7 +49,7 @@ contract PortfolioPropertyToken is ERC1155Supply, Ownable {
         emit ListingFeeDeposited(msg.sender, msg.value);
     }
 
-    // Create a new property (platform owner calls, uses property owner's deposited fee)
+    // Create a new property
     function createProperty(
         address _propertyOwner,
         string memory _propertyAddress,
@@ -57,7 +62,8 @@ contract PortfolioPropertyToken is ERC1155Supply, Ownable {
         require(_tokenizedPercentage <= 10000, "Percentage exceeds 100%");
         require(listingFeeDeposits[_propertyOwner] >= listingFee, "Insufficient fee deposited");
         
-        listingFeeDeposits[_propertyOwner] -= listingFee; // Deduct fee
+        // Platform fee to contract owner
+        listingFeeDeposits[_propertyOwner] -= listingFee; 
         uint256 tokenizedValue = (_propertyValue * _tokenizedPercentage) / 10000;
 
         uint256 id = nextPropertyId++;
@@ -74,14 +80,16 @@ contract PortfolioPropertyToken is ERC1155Supply, Ownable {
             version: 1
         });
 
-        _mint(_propertyOwner, id, _totalSupply, ""); // Mint to property owner
+        // Mint to property owner
+        _mint(_propertyOwner, id, _totalSupply, ""); 
 
-        payable(owner()).transfer(listingFee); // Fee to platform
+        // Fee to platform
+        payable(owner()).transfer(listingFee); 
 
         emit PropertyCreated(id, _propertyOwner, _propertyAddress, tokenizedValue, _totalSupply, _tokenPrice, _uri);
     }
 
-    // Internal buy logic (primary sale from property owner)
+    // Internal buy logic
     function _buySingle(uint256 _id, uint256 _amount, uint256 _value) internal {
         Property storage prop = properties[_id];
         require(prop.isActive, "Property inactive");
@@ -91,8 +99,10 @@ contract PortfolioPropertyToken is ERC1155Supply, Ownable {
         uint256 fee = (_value * platformFeeBasisPoints) / 10000;
         uint256 net = _value - fee;
 
-        payable(owner()).transfer(fee); // Platform fee
-        payable(prop.propertyOwner).transfer(net); // Net to property owner
+        // Platform fee
+        payable(owner()).transfer(fee); 
+        // Net to property owner
+        payable(prop.propertyOwner).transfer(net); 
 
         _safeTransferFrom(prop.propertyOwner, msg.sender, _id, _amount, "");
 
@@ -132,8 +142,10 @@ contract PortfolioPropertyToken is ERC1155Supply, Ownable {
         uint256 fee = (_price * platformFeeBasisPoints) / 10000;
         uint256 net = _price - fee;
 
-        payable(owner()).transfer(fee); // Platform fee
-        payable(_seller).transfer(net); // Net to seller
+        // Platform fee
+        payable(owner()).transfer(fee);
+        // Net to seller 
+        payable(_seller).transfer(net); 
 
         _safeTransferFrom(_seller, msg.sender, _id, _amount, "");
 
@@ -150,7 +162,8 @@ contract PortfolioPropertyToken is ERC1155Supply, Ownable {
         uint256 fee = (msg.value * platformFeeBasisPoints) / 10000;
         uint256 net = msg.value - fee;
 
-        payable(owner()).transfer(fee); // Platform fee
+        // Platform fee
+        payable(owner()).transfer(fee); 
 
         uint256 totalDistributed = 0;
         for (uint256 i = 0; i < _holders.length; i++) {
@@ -166,7 +179,7 @@ contract PortfolioPropertyToken is ERC1155Supply, Ownable {
         emit DividendsDistributed(_id, net, fee);
     }
 
-    // Modified: Require msg.value to cover proceeds
+    // Exit property (sell entire property, distribute proceeds to token holders)
     function sellProperty(uint256 _id, uint256 _tokenizedProceeds, address[] memory _holders) external payable {
         Property storage prop = properties[_id];
         require(msg.sender == prop.propertyOwner, "Only property owner");
